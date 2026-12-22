@@ -184,46 +184,24 @@ module RailsMultisite
       ActiveRecord::Base.connection_handler = handler
     end
 
-    def with_hostname(hostname, raise_on_missing: true)
-      old = current_hostname
-      connected = ActiveRecord::Base.connection_pool.connected?
-
-      if !(connected && hostname == old)
-        establish_connection(host: hostname, raise_on_missing: raise_on_missing)
-      end
-      rval = yield hostname
-
-      if !(connected && hostname == old)
-        ActiveRecord::Base.connection_handler.clear_active_connections!
-
-        establish_connection(host: old, raise_on_missing: false)
-        if !connected
-          ActiveRecord::Base.connection_handler.clear_active_connections!
-        end
-      end
-
-      rval
+    def with_hostname(hostname, raise_on_missing: true, &blk)
+      with_switched_connection(
+        lookup_key: :host,
+        target: hostname,
+        original: current_hostname,
+        raise_on_missing: raise_on_missing,
+        &blk
+      )
     end
 
-    def with_connection(db = DEFAULT, raise_on_missing: true)
-      old = current_db
-      connected = ActiveRecord::Base.connection_pool.connected?
-
-      if !(connected && db == old)
-        establish_connection(db: db, raise_on_missing: raise_on_missing)
-      end
-      rval = yield db
-
-      if !(connected && db == old)
-        ActiveRecord::Base.connection_handler.clear_active_connections!
-
-        establish_connection(db: old, raise_on_missing: false)
-        unless connected
-          ActiveRecord::Base.connection_handler.clear_active_connections!
-        end
-      end
-
-      rval
+    def with_connection(db = DEFAULT, raise_on_missing: true, &blk)
+      with_switched_connection(
+        lookup_key: :db,
+        target: db,
+        original: current_db,
+        raise_on_missing: raise_on_missing,
+        &blk
+      )
     end
 
     def each_connection(opts = nil, &blk)
@@ -261,8 +239,9 @@ module RailsMultisite
                   blk.call(db)
                 rescue => e
                   (errors ||= []) << e
+                ensure
+                  ActiveRecord::Base.connection_handler.clear_active_connections!
                 end
-                ActiveRecord::Base.connection_handler.clear_active_connections!
               end
             end
           end
@@ -270,8 +249,11 @@ module RailsMultisite
       else
         all_dbs.each do |db|
           establish_connection(db: db)
-          blk.call(db)
-          ActiveRecord::Base.connection_handler.clear_active_connections!
+          begin
+            blk.call(db)
+          ensure
+            ActiveRecord::Base.connection_handler.clear_active_connections!
+          end
         end
       end
 
@@ -337,6 +319,23 @@ module RailsMultisite
     end
 
     private
+
+    def with_switched_connection(lookup_key:, target:, original:, raise_on_missing:)
+      connected = ActiveRecord::Base.connection_pool.connected?
+      return yield(target) if connected && target == original
+
+      establish_connection(lookup_key => target, raise_on_missing: raise_on_missing)
+      begin
+        yield target
+      ensure
+        begin
+          ActiveRecord::Base.connection_handler.clear_active_connections!
+        ensure
+          establish_connection(lookup_key => original, raise_on_missing: false)
+          ActiveRecord::Base.connection_handler.clear_active_connections! if !connected
+        end
+      end
+    end
 
     def handler_key(spec)
       self.class.handler_key(spec)
