@@ -4,6 +4,7 @@ source 'https://rubygems.org'
 group :test do
   gem 'activerecord', '~> 8.0.0'
   gem 'railties', '~> 8.0.0'
+  gem 'json', '< 3'
   gem 'rspec'
   gem 'sqlite3'
   gem 'byebug'

@@ -71,6 +71,20 @@ describe RailsMultisite::ConnectionManagement do
       expect(x).to eq("anything.example.com")
     end
 
+    it 'clears active connections on raise in with_connection when initially disconnected' do
+      ActiveRecord::Base.connection_handler.clear_active_connections!
+      expect(ActiveRecord::Base.connection_pool.connected?).to eq(false)
+
+      expect do
+        conn.with_connection("default") do
+          ActiveRecord::Base.connection.select_value("SELECT 1")
+          raise "boom"
+        end
+      end.to raise_error("boom")
+
+      expect(ActiveRecord::Base.connection_pool.active_connection?).to be_falsey
+    end
+
   end
 
   it "inherits prepared_statements" do
@@ -154,6 +168,83 @@ describe RailsMultisite::ConnectionManagement do
       db = conn.with_hostname("missing.localhost", raise_on_missing: false) { conn.current_db }
 
       expect(db).to eq('default')
+    end
+
+    it 'restores the caller connection and releases the target connection on raise in with_connection' do
+      target_pool = nil
+
+      expect do
+        conn.with_connection('second') do
+          target_pool = ActiveRecord::Base.connection_pool
+          ActiveRecord::Base.connection.select_value("SELECT 1")
+          raise "boom"
+        end
+      end.to raise_error("boom")
+
+      expect(conn.current_db).to eq('default')
+      expect(target_pool.active_connection?).to be_falsey
+    end
+
+    it 'restores the caller connection and releases the target connection on nonlocal return in with_connection' do
+      target_pool = nil
+
+      result =
+        -> do
+          conn.with_connection('second') do
+            target_pool = ActiveRecord::Base.connection_pool
+            ActiveRecord::Base.connection.select_value("SELECT 1")
+            return :early
+          end
+        end.call
+
+      expect(result).to eq(:early)
+      expect(conn.current_db).to eq('default')
+      expect(target_pool.active_connection?).to be_falsey
+    end
+
+    it 'still restores the caller connection if clearing target active connections raises' do
+      expect do
+        conn.with_connection('second') do
+          allow(ActiveRecord::Base.connection_handler).to receive(
+            :clear_active_connections!,
+          ).and_raise(RuntimeError, "cleanup failed")
+          raise "boom"
+        end
+      end.to raise_error(RuntimeError, "cleanup failed")
+
+      expect(conn.current_db).to eq('default')
+    end
+
+    it 'restores the caller connection and releases the target connection on raise in with_hostname' do
+      target_pool = nil
+
+      expect do
+        conn.with_hostname('second.localhost') do
+          target_pool = ActiveRecord::Base.connection_pool
+          ActiveRecord::Base.connection.select_value("SELECT 1")
+          raise "boom"
+        end
+      end.to raise_error("boom")
+
+      expect(conn.current_db).to eq('default')
+      expect(target_pool.active_connection?).to be_falsey
+    end
+
+    it 'releases the failing site connection and restores the caller site in each_connection' do
+      target_pool = nil
+
+      expect do
+        conn.each_connection do |db|
+          if db == 'second'
+            target_pool = ActiveRecord::Base.connection_pool
+            ActiveRecord::Base.connection.select_value("SELECT 1")
+            raise "boom"
+          end
+        end
+      end.to raise_error("boom")
+
+      expect(conn.current_db).to eq('default')
+      expect(target_pool.active_connection?).to be_falsey
     end
 
     context 'with data partitioning' do
@@ -253,7 +344,7 @@ describe RailsMultisite::ConnectionManagement do
       conn.config_filename = fixture_path("two_dbs.yml")
     end
 
-    it 'should return the right hostname' do
+    it 'returns the right hostname' do
       with_connection('default') do
         expect(conn.current_hostname).to eq('default.localhost')
       end
@@ -273,7 +364,7 @@ describe RailsMultisite::ConnectionManagement do
       conn.config_filename = fixture_path("two_dbs.yml")
     end
 
-    it 'should return the right hostname' do
+    it 'returns the right hostname' do
       with_connection('default') do
         expect(conn.current_db_hostnames).to contain_exactly('default.localhost')
       end
@@ -289,13 +380,13 @@ describe RailsMultisite::ConnectionManagement do
       conn.config_filename = fixture_path("two_dbs.yml")
     end
 
-    it 'should raise the right error if attempting to assign an invalid argument' do
+    it 'raises the right error if attempting to assign an invalid argument' do
       expect do
         conn.default_connection_handler = 'test'
       end.to raise_error(ArgumentError)
     end
 
-    it 'should allow the default connection handler to be assigned' do
+    it 'allows the default connection handler to be assigned' do
       default_handler = ActiveRecord::Base.connection_handler
       new_handler = ActiveRecord::ConnectionAdapters::ConnectionHandler.new
 

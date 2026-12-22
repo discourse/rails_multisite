@@ -51,11 +51,11 @@ module RailsMultisite
         raise UnknownSiteError.new(db) if !has_db?(db.to_s) && raise_on_missing
 
         connected = ActiveRecord::Base.connection_pool.connected?
-        result = blk.call(db)
-        if !connected
-          ActiveRecord::Base.connection_handler.clear_active_connections!
+        begin
+          blk.call(db)
+        ensure
+          ActiveRecord::Base.connection_handler.clear_active_connections! if !connected
         end
-        result
       end
 
       def with_hostname(hostname, raise_on_missing: true, &blk)
