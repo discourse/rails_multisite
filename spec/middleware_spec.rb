@@ -103,6 +103,17 @@ describe RailsMultisite::Middleware do
       get '/html'
       expect(last_response).to be_not_found
     end
+
+    {
+      "X-Forwarded-Host" => "second.localhost",
+      "Forwarded" => "host=second.localhost"
+    }.each do |name, value|
+      it "selects the site from the Host header when #{name} names another site" do
+        get '/salts', {}, "HTTP_HOST" => "default.localhost:3000", "HTTP_#{name.upcase.tr("-", "_")}" => value
+
+        expect(JSON.parse(last_response.body).values).to all(include("default.localhost"))
+      end
+    end
   end
 
   describe 'encrypted/signed cookie salts' do

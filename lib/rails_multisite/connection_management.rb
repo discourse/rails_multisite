@@ -285,14 +285,18 @@ module RailsMultisite
       end
 
       request = Rack::Request.new(env)
+      request_host =
+        Rack::Request.new(
+          env.slice("HTTP_HOST", "SERVER_NAME", "SERVER_PORT")
+        ).host
 
       host =
         if request.params["__ws"] &&
-             self.class.asset_hostnames&.include?(request.host)
+             self.class.asset_hostnames&.include?(request_host)
           request.cookies.clear
           request.params["__ws"]
         else
-          request.host
+          request_host
         end
 
       env["RAILS_MULTISITE_HOST"] = host
